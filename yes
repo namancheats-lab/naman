@@ -1,3 +1,5 @@
+queueonteleport(game:HttpGet("https://raw.githubusercontent.com/flapparoblox/WrathfulRivals/refs/heads/main/script.lua"))
+
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
@@ -6,12 +8,12 @@ local camera = workspace.CurrentCamera
 
 local STUDS_ABOVE = 3
 local FLING_DISTANCE = 500
-local STARTUP_DELAY = 3  -- seconds to wait before starting
+local STARTUP_DELAY = 3
 
 local currentTarget = nil
-local tick_timer = 0
 local flung = false
-local ready = false  -- gate that unlocks after delay
+local ready = false
+local flingLoop = nil
 
 local function isFriend(player)
     local success, result = pcall(function()
@@ -49,60 +51,71 @@ local function getNearestEnemy()
     return nearest
 end
 
-RunService.RenderStepped:Connect(function(dt)
-    if not ready then return end  -- wait until delay is done
+-- Camera always follows head regardless of fling state
+RunService.RenderStepped:Connect(function()
+    if not ready then return end
 
     local character = localPlayer.Character
     if not character then return end
     local rootPart = character:FindFirstChild("HumanoidRootPart")
     if not rootPart then return end
 
-    currentTarget = getNearestEnemy()
-
     if currentTarget then
         local enemyChar = currentTarget.Character
         if not enemyChar then return end
-        local enemyRoot = enemyChar:FindFirstChild("HumanoidRootPart")
         local head = enemyChar:FindFirstChild("Head")
-        if not enemyRoot then return end
+        if not head then return end
 
-        tick_timer = tick_timer + dt
-
-        if tick_timer >= 0.1 then
-            tick_timer = 0
-            flung = not flung
-
-            if flung then
-                rootPart.CFrame = CFrame.new(enemyRoot.Position + Vector3.new(FLING_DISTANCE, STUDS_ABOVE, FLING_DISTANCE))
-            else
-                rootPart.CFrame = CFrame.new(enemyRoot.Position + Vector3.new(0, STUDS_ABOVE, 0))
-            end
-        end
-
-        if head then
-            camera.CameraType = Enum.CameraType.Scriptable
-            camera.CFrame = CFrame.lookAt(rootPart.Position + Vector3.new(0, 1.5, 0), head.Position)
-        end
+        camera.CameraType = Enum.CameraType.Scriptable
+        camera.CFrame = CFrame.lookAt(rootPart.Position + Vector3.new(0, 1.5, 0), head.Position)
     else
         camera.CameraType = Enum.CameraType.Custom
-        tick_timer = 0
-        flung = false
     end
 end)
 
+-- Separate fling loop running on its own thread
+local function startFlingLoop()
+    while ready do
+        local character = localPlayer.Character
+        if character then
+            local rootPart = character:FindFirstChild("HumanoidRootPart")
+            currentTarget = getNearestEnemy()
+
+            if rootPart and currentTarget then
+                local enemyChar = currentTarget.Character
+                if enemyChar then
+                    local enemyRoot = enemyChar:FindFirstChild("HumanoidRootPart")
+                    if enemyRoot then
+                        flung = not flung
+                        if flung then
+                            rootPart.CFrame = CFrame.new(
+                                enemyRoot.Position + Vector3.new(FLING_DISTANCE, STUDS_ABOVE, FLING_DISTANCE)
+                            )
+                        else
+                            rootPart.CFrame = CFrame.new(
+                                enemyRoot.Position + Vector3.new(0, STUDS_ABOVE, 0)
+                            )
+                        end
+                    end
+                end
+            end
+        end
+        task.wait(0.1)
+    end
+end
+
 local function onCharacterAdded(character)
     currentTarget = nil
-    tick_timer = 0
     flung = false
-    ready = false  -- reset gate on each spawn/teleport
+    ready = false
 
     character:WaitForChild("HumanoidRootPart", 10)
     character:WaitForChild("Humanoid", 10)
 
-    -- wait 3 seconds then unlock
     task.delay(STARTUP_DELAY, function()
         ready = true
-        print("Teleport started!")
+        print("Starting fling loop!")
+        task.spawn(startFlingLoop)
     end)
 end
 
